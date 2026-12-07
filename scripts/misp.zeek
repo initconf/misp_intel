@@ -1,14 +1,15 @@
-module Intel::MISP;
-
+@load base/frameworks/notice
+@load base/frameworks/intel
 @load frameworks/intel/do_notice
 @load frameworks/intel/seen
 @load frameworks/intel/removal
 @load frameworks/intel/whitelist
 
+module Intel::MISP;
+
 export {
-	# Base directory for MISP intel feed files.
-	# Redef this to point to your local feed path.
-	#const Intel::MISP::feed_dir: string = "/YURT/feeds/MISP/LBL" &redef;
+	# Base directory for MISP intel feed files, for use in your own
+	# redef of Intel::read_files. The package reads no files by itself.
 	const Intel::MISP::feed_dir: string = "" &redef;
 }
 

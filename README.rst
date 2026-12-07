@@ -16,36 +16,26 @@ Features
    - RFC3339 nanosecond timestamps
    - Connection context (protocol, ports, bytes up/down)
 3. Filters noise: byte threshold, source-based exclusion, local-only originator
-4. Cluster-aware: proper Broker communication for manager/worker topology
+4. Cluster-aware: the match is sent to the worker that saw the connection,
+   which writes the record when the connection ends
 5. Operational alerts: email notifications on feed read failures
 
 Supported Indicator Types
 -------------------------
 
-Zeek's Intel framework defines the following indicator types. This package
-can ingest and match any of them through its feed files:
-
-- IP addresses (``Intel::ADDR``)
-- Subnets in CIDR notation (``Intel::SUBNET``)
-- DNS domain names (``Intel::DOMAIN``)
-- Complete URLs (``Intel::URL``)
-- Email addresses (``Intel::EMAIL``)
-- Software names (``Intel::SOFTWARE``)
-- User names (``Intel::USER_NAME``)
-- Certificate SHA-1 hashes (``Intel::CERT_HASH``)
-- Public key MD5 hashes (``Intel::PUBKEY_HASH``)
+- Domains (``Intel::DOMAIN``)
+- Hostnames
+- IP addresses - source and destination (``Intel::ADDR``)
+- JA3 fingerprints (``Intel::JA3``)
 - File hashes: MD5, SHA1, SHA256, SHA512 (``Intel::FILE_HASH``)
-- File names (``Intel::FILE_NAME``)
-
-The package ships with feed files for domains, hostnames, IP source/destination,
-JA3 fingerprint MD5 hashes, file hashes (MD5, SHA1, SHA256, SHA512), and URLs.
+- URLs (``Intel::URL``)
 
 Installation
 ------------
 
 Via ``zkg`` (recommended)::
 
-    zkg install misp_intel
+    zkg install https://github.com/initconf/misp_intel
 
 Or load directly in ``local.zeek``::
 
@@ -56,13 +46,16 @@ Configuration
 
 All configuration is done via ``redef`` in your ``local.zeek``.
 
-**Feed directory** (required - set to your local MISP export path)::
+**Feed files** (required). The package reads no files by itself; name
+your MISP exports in ``Intel::read_files``::
 
-    redef Intel::MISP::feed_dir = "/path/to/your/misp/feeds";
+    redef Intel::read_files += {
+        "/path/to/your/misp/feeds/misp-domain.intel",
+        "/path/to/your/misp/feeds/misp-ip-dst.intel",
+    };
 
-**Analyst1 feed directory** (if using Analyst1 feeds)::
-
-    redef Intel::Analyst1::feed_dir = "/path/to/your/analyst1/feeds";
+``Site::local_nets`` must describe your network: only connections from
+inside to outside are logged.
 
 **Byte threshold** - suppress matches where both directions are below
 this value (default: 4096 bytes)::
@@ -70,9 +63,14 @@ this value (default: 4096 bytes)::
     redef Intel::MISP::byte_threshold = 8192;
 
 **Source filtering** - pattern of intel source names to exclude from
-``misp.log`` (default: ``/QRishing/``)::
+``misp.log`` (default: none)::
 
-    redef Intel::MISP::ignore_sources = /QRishing|SomeOtherSource/;
+    redef Intel::MISP::ignore_sources = /SomeSource|SomeOtherSource/;
+
+**Staging time** - how long a match waits for its connection to end
+before it is dropped (default: 5 minutes)::
+
+    redef Intel::MISP::misp_stage_expire = 5 mins;
 
 **Debug logging** (default: disabled)::
 
@@ -84,11 +82,11 @@ Output Format
 The package generates ``misp.log`` in JSON format::
 
     {
-      "ioc": "1drv.ms",
-      "timestamp_rfc3339ns": "2024-11-11T21:44:29.832664000Z",
-      "detection": "*TCP Traffic*:: `10[.]2.184.252:64447` -> `198[.]51.100.1:443` [X509::IN_CERT]\n*Total bytes*: 2.42KB up/9.73KB down",
+      "ioc": "malware.example",
+      "timestamp_rfc3339ns": "2027-01-01T00:00:00.03000Z",
+      "detection": "*TCP Traffic*:: `10[.]1.0.20:40000` -> `203[.]0.113.80:80` [HTTP::IN_HOST_HEADER]\n*Total bytes*: 451.00B up/5.20KB down",
       "ioc_type": "Intel::DOMAIN",
-      "uid": "C4J4Th3PJpwUYZZ6gc",
+      "uid": "CHhAvVGS1DHFjwGM9",
       "url": ""
     }
 
@@ -110,13 +108,20 @@ MISP intel files must be in Zeek's tab-separated intel format::
 Testing
 -------
 
-Run the BTest suite::
+::
 
     cd tests && btest -d
 
-Or via ``zkg``::
+Six tests on synthetic traces: the records, the byte threshold, ignored
+sources, no indicators, bare mode together with loading from a directory
+of another name, and a cluster of manager, proxy and two workers (ZeroMQ;
+skipped when Zeek has no ZeroMQ cluster backend). They need btest and an
+installed Zeek, no Zeek source tree. Passed on Zeek 8.1.1, 8.2.1, 9.0-dev
+and 9.1-dev; ``zkg.meta`` asks for 8.1 or later because older versions
+were not tested.
 
-    zkg test misp_intel
+The traces are built by ``tests/Traces/make-trace.py`` (python3, standard
+library only) and come out byte for byte the same on every run.
 
 Architecture
 ------------
@@ -130,7 +135,7 @@ Architecture
         |
         | Intel::match -> Intel::log_intel
         v
-    misp table[uid] (in-memory, 6hr TTL)
+    misp table[uid] (in-memory, 5 min TTL)
         |
         | connection_state_remove
         v
@@ -146,6 +151,24 @@ cached by connection UID, then enriched with full connection metadata
 the JSON output contains complete connection context that isn't available
 at match time.
 
+Cluster
+-------
+
+On a cluster Zeek's intel framework makes the match on the manager. The
+manager sends it to the worker that reported the indicator, and only to
+that one; the worker keeps it until the connection ends and then writes
+the record. Nothing is kept on the manager or on other workers.
+
+Limits
+------
+
+- One record per connection: the first indicator that matched.
+- A connection that ends before its match is back from the manager (a
+  round trip of milliseconds) gets no record. The match is still in
+  ``intel.log``.
+- Intel seen outside a connection is not in ``misp.log``.
+- Only connections from ``Site::local_nets`` to outside are logged.
+
 File Structure
 --------------
 
@@ -153,9 +176,6 @@ File Structure
 - ``scripts/debug.zeek`` - Debug logging utilities
 - ``scripts/log_misp_json.zeek`` - Core JSON logging engine
 - ``scripts/misp.zeek`` - MISP feed configuration and error handling
-- ``scripts/analyst1.zeek`` - Analyst1 feed configuration
-- ``scripts/test.zeek`` - Local development test overrides (not loaded in production)
-- ``anonymize_pcaps.py`` - Utility to anonymize pcap files for testing
 
 License
 -------

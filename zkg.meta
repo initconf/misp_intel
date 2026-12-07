@@ -1,6 +1,13 @@
 [package]
-description = Zeek package to ingest MISP threat intelligence feeds and log matches in a JSON format suitable for SOC/SIEM consumption
+summary = Logs MISP intel matches as JSON records with connection context, for SOC and SIEM use.
+description =
+    Reads MISP exports through Zeek's intel framework and writes misp.log:
+    one JSON record per matching connection from inside to outside, with
+    defanged addresses and byte counts, written when the connection ends.
+    Filters by size and by intel source. Works on a cluster.
+credits = Aashish Sharma
 script_dir = scripts
-version = 0.2
-tags = misp, intel, threat intelligence, json, siem, ioc
-test_command = ( cd tests && btest -d )
+tags = misp, intel, threat intelligence, json, siem, ioc, cluster
+depends =
+    zeek >=8.1.0
+test_command = cd tests && btest -d

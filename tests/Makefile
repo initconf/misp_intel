@@ -1,3 +1,1 @@
-
-test:
-	@btest
+test:\n\t@btest\n

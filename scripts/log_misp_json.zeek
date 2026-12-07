@@ -1,11 +1,27 @@
+## Writes misp.log: one JSON record per connection with an intel match,
+## written when the connection ends so that it carries the byte counts.
+##
+## On a cluster the intel framework makes the match on the manager. The
+## manager sends it to the worker that saw the connection; that worker
+## waits for the connection to end and writes the record.
+
+@load base/frameworks/intel
+@load base/frameworks/cluster
+@load base/utils/site
+@load ./debug.zeek
+
 module Intel::MISP;
 
 export {
+	## How long an undrained intel staging entry is kept. See `misp` below.
+	const misp_stage_expire: interval = 5 mins &redef;
+
 	redef enum Log::ID += { Intel::MISP::LOG };
 
 	# Pattern of intel sources to exclude from misp.log.
 	# Matches are checked against each source string on the intel item.
-	const ignore_sources: pattern = /QRishing/ &redef;
+	# The default matches no source.
+	const ignore_sources: pattern = /^$/ &redef;
 
 	# Minimum byte threshold. Connections where BOTH directions
 	# are below this value are suppressed from misp.log.
@@ -30,9 +46,13 @@ export {
 	global Intel::MISP::to_json: event(rec: Intel::Info);
 	global Intel::MISP::add_uid: event(rec: Intel::Info);
 
-	# In-memory table of intel matches keyed by connection UID.
-	# Entries are enriched with full connection data on teardown.
-	global misp: table[string] of Intel::Info &read_expire=6 hrs;
+	## Intel matches waiting for their connection to end, by connection
+	## UID. An entry is added for an intel match and removed when the
+	## connection ends, which is when the byte counts are known. A match
+	## whose connection ended before the entry arrived (on a cluster the
+	## match is made on the manager and sent back to the worker) is never
+	## picked up and leaves by expiry, after misp_stage_expire.
+	global misp: table[string] of Intel::Info &read_expire=misp_stage_expire;
 }
 
 # Convert a Zeek time value to RFC3339 nanosecond format.
@@ -114,16 +134,22 @@ event Intel::MISP::add_uid(rec: Intel::Info)
 # enrichment when the connection is torn down.
 event Intel::log_intel(rec: Intel::Info)
 	{
-	@if ( Cluster::is_enabled() )
-		Broker::publish(Cluster::worker_topic, Intel::MISP::add_uid, rec);
-	@else
-		event Intel::MISP::add_uid(rec);
-	@endif
+	# Intel seen outside a connection has nothing to wait for.
+	if ( ! rec?$uid )
+		return;
 
-	if ( rec$uid !in misp )
-		misp[rec$uid] = rec;
+	if ( Cluster::is_enabled() && Cluster::local_node_type() != Cluster::WORKER )
+		{
+		# The connection lives on the worker that saw the indicator:
+		# send the match there, not to every worker.
+		if ( rec$seen?$node && rec$seen$node in Cluster::nodes )
+			Cluster::publish(Cluster::node_topic(rec$seen$node), Intel::MISP::add_uid, rec);
+		else
+			Cluster::publish(Cluster::worker_topic, Intel::MISP::add_uid, rec);
+		return;
+		}
 
-	log_reporter(fmt("Inside Intel::log_intel %s", misp[rec$uid]));
+	event Intel::MISP::add_uid(rec);
 	}
 
 # Debug hook for Intel::match events.
@@ -143,11 +169,9 @@ event connection_state_remove(c: connection)
 
 	misp[c$uid]$seen$conn = c;
 
-	@if ( Cluster::is_enabled() )
-		Broker::publish(Cluster::manager_topic, Intel::MISP::to_json, misp[c$uid]);
-	@else
-		event Intel::MISP::to_json(misp[c$uid]);
-	@endif
+	# Formatted and logged on this node: the connection record does not
+	# have to travel.
+	event Intel::MISP::to_json(misp[c$uid]);
 
 	delete misp[c$uid];
 	}
@@ -175,9 +199,8 @@ event Intel::MISP::to_json(rec: Intel::Info)
 	if ( bytes_up < byte_threshold && bytes_down < byte_threshold )
 		return;
 
-	# Build defanged IP representation for safe display in tickets/alerts.
-	# Per Romain's spec (2024/11/12):
-	# "detection": "*TCP traffic*: `131[.]243.162.251:64990` -> ..."
+	# Build defanged IP representation for safe display in tickets/alerts:
+	# "detection": "*TCP traffic*: `10[.]1.0.21:40001` -> ..."
 	local sip: vector of string;
 	local dip: vector of string;
 
