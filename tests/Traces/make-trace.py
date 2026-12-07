@@ -6,8 +6,9 @@
 
 10.1.0.0/16 is the local network in the tests; servers are documentation addresses.
 The indicators are in tests/Files/test.intel: the domain malware.example and the
-addresses 203.0.113.81 (feed A) and 203.0.113.82 (feed B). A "large" answer is
-5000 bytes, above the default threshold of 4096; a "small" one is 3 bytes.
+addresses 203.0.113.81 (feed A) and 203.0.113.82 (feed B), all from MISP events, and
+the address 203.0.113.83 from a source that is not MISP. A "large" answer is 5000
+bytes, above the default threshold of 4096; a "small" one is 3 bytes.
 
 misp-intel.pcap:
 
@@ -19,9 +20,13 @@ misp-intel.pcap:
   5. 10.1.0.23 -> 203.0.113.82  large                         -> record, unless feed B
                                                                  is ignored
   6. 10.1.0.24 -> 203.0.113.90  large, no indicator           -> nothing
+  7. 10.1.0.25 -> 203.0.113.83  large                         -> nothing: the source
+                                                                 is not MISP
+  8. 10.1.0.21 -> 203.0.113.81  large                         -> nothing: the host was
+  9. 10.1.0.21 -> 203.0.113.81  large                            logged for it in 2
 
 For the cluster test the flows are also written alternating into
-misp-intel-part1.pcap (1, 3, 5) and misp-intel-part2.pcap (2, 4, 6). There all
+misp-intel-part1.pcap (1, 3, 5, 7, 9) and misp-intel-part2.pcap (2, 4, 6, 8). There all
 connections are opened first; then comes one unrelated UDP packet to port 9, at
 which the test's workers hold the trace until the matches have come back from
 the manager; then the connections are closed, and the same UDP packet follows
@@ -73,6 +78,9 @@ flows = [
     ("198.51.100.60", "10.1.0.30", "malware.example", 5000),
     ("10.1.0.23", "203.0.113.82", "www.example.net", 5000),
     ("10.1.0.24", "203.0.113.90", "www.example.com", 5000),
+    ("10.1.0.25", "203.0.113.83", "www.example.org", 5000),
+    ("10.1.0.21", "203.0.113.81", "www.example.org", 5000),
+    ("10.1.0.21", "203.0.113.81", "www.example.org", 5000),
 ]
 
 

@@ -2,9 +2,10 @@
 summary = Logs MISP intel matches as JSON records with connection context, for SOC and SIEM use.
 description =
     Reads MISP exports through Zeek's intel framework and writes misp.log:
-    one JSON record per matching connection from inside to outside, with
-    defanged addresses and byte counts, written when the connection ends.
-    Filters by size and by intel source. Works on a cluster.
+    a JSON record for a connection from inside to outside that matched a
+    MISP indicator, with defanged addresses and byte counts, written when
+    the connection ends. Once a day per host and indicator; filters by
+    size and by intel source. Works on a cluster.
 credits = Aashish Sharma
 script_dir = scripts
 tags = misp, intel, threat intelligence, json, siem, ioc, cluster

@@ -1,9 +1,12 @@
-## Writes misp.log: one JSON record per connection with an intel match,
-## written when the connection ends so that it carries the byte counts.
+## Writes misp.log: a JSON record for a connection that matched a MISP
+## indicator, written when the connection ends so that it carries the byte
+## counts. Matches of other intel sources are left to intel.log, and a
+## local host is reported once a day per indicator.
 ##
 ## On a cluster the intel framework makes the match on the manager. The
 ## manager sends it to the worker that saw the connection; that worker
-## waits for the connection to end and writes the record.
+## waits for the connection to end, formats the record and hands it to the
+## manager, which leaves out repeats and writes it.
 
 @load base/frameworks/intel
 @load base/frameworks/cluster
@@ -17,6 +20,20 @@ export {
 	const misp_stage_expire: interval = 5 mins &redef;
 
 	redef enum Log::ID += { Intel::MISP::LOG };
+
+	## Which intel sources are logged in misp.log: a match is logged when
+	## the name of one of its sources (meta.source) matches this pattern.
+	## The intel framework holds the indicators of every feed that is
+	## loaded, whatever it came from; without this, misp.log gets a record
+	## for each of them. The default takes the names that MISP's own Zeek
+	## export writes, "<event info> (event ID <n>)", and any name that
+	## contains "MISP". To log every source: redef it to /./ .
+	const log_sources: pattern = /MISP|\(event ID [0-9]+\)/ &redef;
+
+	## A local host is logged once per indicator in this time. Later
+	## connections of the same host to the same indicator are still in
+	## intel.log and conn.log. 0 secs logs every connection.
+	const log_suppress: interval = 1 day &redef;
 
 	# Pattern of intel sources to exclude from misp.log.
 	# Matches are checked against each source string on the intel item.
@@ -40,6 +57,9 @@ export {
 		uid: string &log &optional;
 		url: string &log &default="";
 		sources: set[string] &optional;
+		## The local host of the connection. Not logged: it is what
+		## log_suppress goes by.
+		host: addr &optional;
 	};
 
 	global Intel::MISP::log: event(rec: Intel::MISP::format);
@@ -105,22 +125,44 @@ hook Intel::MISP::log_policy(rec: Intel::MISP::format, id: Log::ID,
 		break;
 	}
 
-# Event handler: write to misp.log after source filtering.
-event Intel::MISP::log(rec: Intel::MISP::format)
+# Whether a match with these sources belongs in misp.log: one of them is
+# a source to log and none is an ignored one.
+function wanted_sources(sources: set[string]): bool
 	{
-	local should_ignore = F;
+	local wanted = F;
 
-	for ( source in rec$sources )
+	for ( source in sources )
 		{
 		if ( ignore_sources in source )
-			{
-			should_ignore = T;
-			break;
-			}
+			return F;
+
+		if ( log_sources in source )
+			wanted = T;
 		}
 
-	if ( ! should_ignore )
-		Log::write(Intel::MISP::LOG, rec);
+	return wanted;
+	}
+
+# Host and indicator pairs logged within log_suppress. Kept where the
+# records are written: on the manager of a cluster.
+global logged: set[addr, string] &create_expire=log_suppress;
+
+# Event handler: write to misp.log after source filtering, unless this
+# host was logged for this indicator within log_suppress.
+event Intel::MISP::log(rec: Intel::MISP::format)
+	{
+	if ( ! wanted_sources(rec$sources) )
+		return;
+
+	if ( log_suppress > 0 secs && rec?$host && rec?$ioc )
+		{
+		if ( [rec$host, rec$ioc] in logged )
+			return;
+
+		add logged[rec$host, rec$ioc];
+		}
+
+	Log::write(Intel::MISP::LOG, rec);
 	}
 
 # Cache intel match by connection UID for later enrichment.
@@ -136,6 +178,11 @@ event Intel::log_intel(rec: Intel::Info)
 	{
 	# Intel seen outside a connection has nothing to wait for.
 	if ( ! rec?$uid )
+		return;
+
+	# Matches of other intel sources go no further: they are not sent
+	# to a worker and not kept.
+	if ( ! wanted_sources(rec$sources) )
 		return;
 
 	if ( Cluster::is_enabled() && Cluster::local_node_type() != Cluster::WORKER )
@@ -227,6 +274,7 @@ event Intel::MISP::to_json(rec: Intel::Info)
 	s$ioc_type = rec$seen$indicator_type;
 	s$uid = rec$uid;
 	s$sources = rec$sources;
+	s$host = orig;
 
 	if ( is_v6_addr(orig) )
 		{
@@ -245,7 +293,11 @@ event Intel::MISP::to_json(rec: Intel::Info)
 		    bytes_to_human(bytes_down));
 		}
 
-	event Intel::MISP::log(s);
+	# Written where the repeats are known: on the manager of a cluster.
+	if ( Cluster::is_enabled() && Cluster::local_node_type() != Cluster::MANAGER )
+		Cluster::publish(Cluster::manager_topic, Intel::MISP::log, s);
+	else
+		event Intel::MISP::log(s);
 	}
 
 # Initialize the MISP JSON log stream.

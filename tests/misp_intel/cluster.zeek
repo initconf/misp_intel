@@ -1,4 +1,4 @@
-# @TEST-DOC: Cluster (manager, proxy, 2 workers, ZeroMQ): the manager reads the indicators and makes the matches; each match is sent only to the worker that saw the connection, and that worker writes the record when the connection ends.
+# @TEST-DOC: Cluster (manager, proxy, 2 workers, ZeroMQ): the manager reads the indicators and makes the matches; each match of a MISP source is sent only to the worker that saw the connection, and a match of another source to nobody; the worker formats the record when the connection ends and the manager writes it, once per host and indicator although the repeats are seen by both workers.
 #
 # @TEST-REQUIRES: have-zeromq
 # @TEST-GROUP: cluster
@@ -18,8 +18,8 @@
 #
 # @TEST-EXEC: btest-bg-run manager  "ZEEKPATH=$ZEEKPATH:.. && CLUSTER_NODE=manager  zeek -b ../manager.zeek >out"
 # @TEST-EXEC: btest-bg-run proxy    "ZEEKPATH=$ZEEKPATH:.. && CLUSTER_NODE=proxy    zeek -b ../node.zeek >out"
-# @TEST-EXEC: btest-bg-run worker-1 "ZEEKPATH=$ZEEKPATH:.. && CLUSTER_NODE=worker-1 EXPECT=3 zeek -b -C -r $TRACES/misp-intel-part1.pcap ../worker.zeek >out"
-# @TEST-EXEC: btest-bg-run worker-2 "ZEEKPATH=$ZEEKPATH:.. && CLUSTER_NODE=worker-2 EXPECT=2 zeek -b -C -r $TRACES/misp-intel-part2.pcap ../worker.zeek >out"
+# @TEST-EXEC: btest-bg-run worker-1 "ZEEKPATH=$ZEEKPATH:.. && CLUSTER_NODE=worker-1 EXPECT=4 zeek -b -C -r $TRACES/misp-intel-part1.pcap ../worker.zeek >out"
+# @TEST-EXEC: btest-bg-run worker-2 "ZEEKPATH=$ZEEKPATH:.. && CLUSTER_NODE=worker-2 EXPECT=3 zeek -b -C -r $TRACES/misp-intel-part2.pcap ../worker.zeek >out"
 #
 # @TEST-EXEC: btest-bg-wait 120
 #

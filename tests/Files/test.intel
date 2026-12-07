@@ -1,4 +1,5 @@
 #fields	indicator	indicator_type	meta.source	meta.desc	meta.url
-malware.example	Intel::DOMAIN	Test feed A	test domain	-
-203.0.113.81	Intel::ADDR	Test feed A	test address	-
-203.0.113.82	Intel::ADDR	Test feed B	test address	-
+malware.example	Intel::DOMAIN	Test feed A (event ID 101)	test domain	-
+203.0.113.81	Intel::ADDR	Test feed A (event ID 101)	test address	-
+203.0.113.82	Intel::ADDR	Test feed B (event ID 102)	test address	-
+203.0.113.83	Intel::ADDR	tracker-list	not from MISP	-
